@@ -15,11 +15,15 @@ import com.truerandom.db.repository.PlayCountDbRepository
 import com.truerandom.db.repository.SupabaseRepository
 import com.truerandom.db.repository.TrackDbRepository
 import com.truerandom.model.LikedTrackWithCount
-import com.truerandom.model.PlayerStateResponse
 import com.truerandom.model.SpotifyErrorResponse
 import com.truerandom.model.SpotifyTokenResponse
-import com.truerandom.util.PlaybackManager
+import com.truerandom.model.TrackDetails
+import com.truerandom.ui.common.DialogEvent
+import com.truerandom.util.EventsUtil
 import com.truerandom.util.Resource
+import com.truerandom.util.initPlatformActions
+import com.truerandom.util.startPlaybackDetection
+import com.truerandom.util.stopPlaybackDetection
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.response.respondText
@@ -27,11 +31,15 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
@@ -43,6 +51,10 @@ import truerandomwindows.composeapp.generated.resources.fetch_liked_tracks_succe
 import truerandomwindows.composeapp.generated.resources.logout_success
 import truerandomwindows.composeapp.generated.resources.pause_failed
 import truerandomwindows.composeapp.generated.resources.play_failed
+import truerandomwindows.composeapp.generated.resources.reset
+import truerandomwindows.composeapp.generated.resources.reset_play_counts_confirm
+import truerandomwindows.composeapp.generated.resources.reset_play_counts_success
+import truerandomwindows.composeapp.generated.resources.reset_play_counts_title
 import truerandomwindows.composeapp.generated.resources.sync_play_counts_success
 
 class MainViewModel(
@@ -51,16 +63,75 @@ class MainViewModel(
     private val trackDbRepository: TrackDbRepository,
     private val playCountDbRepository: PlayCountDbRepository,
     private val trackApiRepository: TrackApiRepository,
-    private val datastoreRepository: DatastoreRepository
+    private val datastoreRepository: DatastoreRepository,
+    private val eventsUtil: EventsUtil
 ) : ViewModel() {
     init {
-        launchSpotifyDesktop()
+        /**
+         * Init platform-specific actions:
+         * desktop:
+         * - launch Spotify app for users to tap play first - our app can't start playing without
+         * prior user interaction (permissions) TODO: JAY_LOG - better way to do this?
+         *
+         * android:
+         * - check perms (notification, etc)
+         * - launch foreground service + notification for persistent lifecycle
+         **/
+        initPlatformActions()
+
         startCheckAuthFlow()
         startCheckSupabaseFlow()
+
+        viewModelScope.launch {
+            collectTrackEndEvent()
+        }
     }
 
+    // Private ui state tied to this mainVM
     private val _uiState = MutableStateFlow(MainScreenState())
     val uiState = _uiState.asStateFlow()
+
+    /**
+     * Collect events
+     **/
+    // Track end event - do next random track actions
+    private suspend fun collectTrackEndEvent() {
+        eventsUtil.trackEnded.collect { endedTrackUri ->
+            println("MainVM, collectTrackEndEvent: endedTrackUri = $endedTrackUri")
+
+            val currentUri = _uiState.value.currentTrackDetails?.trackUri
+            if (currentUri != null && endedTrackUri != currentUri) {
+                return@collect
+            }
+
+            // Next random track actions
+            incrementAndPlayNextRandom(getWorkingAccessToken())
+        }
+    }
+
+    /**
+     * UI State data exposed to external classes
+     **/
+    val currentTrackDetails: StateFlow<TrackDetails?> = _uiState
+        .map {
+            it.currentTrackDetails
+        }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = null
+        )
+    val isPlaying: StateFlow<Boolean?> = _uiState
+        .map {
+            it.isPlaying
+        }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = null
+        )
 
     // Paged tracks list
     val pagedLikedTracks: Flow<PagingData<LikedTrackWithCount>> = Pager(
@@ -225,6 +296,39 @@ class MainViewModel(
         return allPlayCounts
     }
 
+    // Show reset play count confirmation dialog
+    fun resetPlayCountOnClick() {
+        println("resetPlayCountOnClick")
+        showConfirmDialog(
+            DialogEvent(
+                showDialog = true,
+                title = Res.string.reset_play_counts_title,
+                desc = Res.string.reset_play_counts_confirm,
+                confirmLabel = Res.string.reset,
+                onConfirm = ::resetPlayCount,
+                onDismiss = { showConfirmDialog(DialogEvent(false)) }
+            )
+        )
+    }
+
+    // Clear play count from device and cloud
+    private fun resetPlayCount() {
+        viewModelScope.launch {
+            // CLear DB play count
+            playCountDbRepository.deleteAllPlayCounts()
+
+            // Clear supabase play count
+            val result = supabaseRepository.deleteAllPlayCountsFromCloud()
+            println("Delete from supabase result = ${result.data}")
+
+            // Show snackbar
+            showSnackbar(getString(Res.string.reset_play_counts_success))
+
+            // Dismiss dialog
+            showConfirmDialog(DialogEvent(false))
+        }
+    }
+
     /**
      * Sync tracks related
      **/
@@ -339,8 +443,8 @@ class MainViewModel(
             val accessToken = getWorkingAccessToken()
 
             if (_uiState.value.isPlaying) {
-                // Is playing - just send pause
-                stopPlaybackEndCheck()
+                // Is playing - just stop previous playback detections, then pause
+                stopPlaybackDetection()
 
                 val pauseResult = trackApiRepository.pausePlayback(accessToken)
                 println("Pause success: $pauseResult")
@@ -365,7 +469,7 @@ class MainViewModel(
                 val playResult = _uiState.value.currentTrackDetails?.trackUri?.let { trackUri ->
                     resumeTrack(accessToken, trackUri)
                     // Has trackUri - just resume
-                }?: run {
+                } ?: run {
                     // No trackUri - play new track
                     playNextRandomTrack(accessToken, false)
                 }
@@ -457,7 +561,8 @@ class MainViewModel(
             _uiState.update { it.copy(currentTrackDetails = nextTrackDetails) }
 
             // THEN schedule playback end for this track, coz this will kill off the current coroutine job
-            schedulePlaybackEndCheck(trackUri)
+            val accessToken = getWorkingAccessToken()
+            startPlaybackDetection(accessToken, trackUri)
         }
 
         return playResult
@@ -472,105 +577,11 @@ class MainViewModel(
 
         if (playResult.isSuccess) {
             // Schedule playback end for this track, coz this will kill off the current coroutine job
-            schedulePlaybackEndCheck(trackUri)
+            val accessToken = getWorkingAccessToken()
+            startPlaybackDetection(accessToken, trackUri)
         }
 
         return playResult
-    }
-
-    // Schedule a playback check
-    private fun schedulePlaybackEndCheck(trackUri: String) {
-        println("Scheduling playback end check for $trackUri...")
-
-        PlaybackManager.playbackEndCheckJob?.cancel()
-        PlaybackManager.playbackEndCheckJob = PlaybackManager.playbackEndCheckScope.launch {
-            // Just-start playbackEnd check
-            recursivePlaybackEndCheck(trackUri, true)
-        }
-    }
-
-    private var currentTrackUri: String? = null
-    private suspend fun recursivePlaybackEndCheck(trackUri: String, isFirstCheck: Boolean) {
-        // 1. Get the current state once to find out the duration
-        println("recursivePlaybackEndCheck: starting to check player state...")
-        var accessToken = getWorkingAccessToken()
-        val state = trackApiRepository.getPlayerState(accessToken)
-        println("Player state: $state")
-
-        val duration = state?.item?.durationMs ?: return
-        val progress = state.progressMs
-
-        // 2. Calculate "Safe Sleep"
-        var timeToWait = (duration - progress) - 5000
-        println("Time to wait: $timeToWait ms")
-
-        if (timeToWait > 0) {
-            // Delay max 1 min before next check
-            if (timeToWait > 60000) {
-                timeToWait = 60000
-                println("Time to wait capped at 1 min: $timeToWait ms")
-            }
-
-            delay(timeToWait)
-        }
-
-        // Get fresh accessToken and state again after delay
-        println("Waited $timeToWait, verifying playerState for $trackUri...")
-        checkPlayerState(trackUri, false)
-    }
-
-    // Check playerState of trackUri and do trackEnd actions accordingly
-    private suspend fun checkPlayerState(
-        trackUri: String,
-        isFirstCheck: Boolean
-    ): PlayerStateResponse? {
-        var accessToken = getWorkingAccessToken()
-        val state = trackApiRepository.getPlayerState(accessToken)
-        println("Player state: $state")
-
-        if (state != null) {
-            // For first check, just return the response to process
-            if (isFirstCheck) return state
-
-            // For recursive check, check if track has ended
-            if (!state.isPlaying && state.progressMs == 0L) {
-                // Paused at progress 0 - check if track did play and has now ended
-                if (currentTrackUri == trackUri) {
-                    // This track has been played before - means track has ended
-                    println("Track ended - playing next random...")
-                    incrementAndPlayNextRandom(accessToken)
-                } else {
-                    // This track has NOT been played before - do nothing
-                    println("Track has not been played before - do nothing...")
-                }
-
-            } else {
-                // Still playing - update currentTrackUri to indicate already played once
-                currentTrackUri = trackUri
-
-                // Check remaining time to determine playbackEnd
-                val remaining = (state.item?.durationMs ?: 0) - state.progressMs
-                println("Remaining time: $remaining ms")
-
-                if (remaining <= 5000) {
-                    // Near end - just delay then play next random
-                    val delayWithBuffer = remaining + 1000
-                    println("Near end - playing next track after $delayWithBuffer ms")
-
-                    delay(delayWithBuffer)
-                    incrementAndPlayNextRandom(accessToken)
-
-                } else {
-                    // Still far from end - reschedule check
-                    println("Still far from end - reschedule check...")
-                    recursivePlaybackEndCheck(trackUri, false)
-                }
-            }
-        } else {
-            println("PlayerState is null.")
-        }
-
-        return state
     }
 
     // Increment current track and play next random (at track End)
@@ -591,36 +602,29 @@ class MainViewModel(
         }
     }
 
-    private fun stopPlaybackEndCheck() {
-        println("Stopping playback end check...")
-        PlaybackManager.playbackEndCheckJob?.cancel()
-    }
-
     /**
      * Tracks List
      **/
 
-
-    // For launching spotify 1 time
-    private fun launchSpotifyDesktop() {
-        try {
-            // This uses the Windows shell to open the spotify "link"
-            // which triggers the installed desktop app.
-            ProcessBuilder("cmd", "/c", "start spotify:").start()
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-    }
-
     /**
      * Snackbar
      **/
-    private val _events = Channel<String>()
-    val events = _events.receiveAsFlow()
+    private val _showSnackBarEvent = Channel<String>()
+    val showSnackBarEvent = _showSnackBarEvent.receiveAsFlow()
+
+    private val _showConfirmDialogEvent = Channel<DialogEvent>()
+    val showConfirmDialogEvent = _showConfirmDialogEvent.receiveAsFlow()
 
     fun showSnackbar(message: String) {
         viewModelScope.launch {
-            _events.send(message)
+            _showSnackBarEvent.send(message)
+        }
+    }
+
+    fun showConfirmDialog(dialogEvent: DialogEvent) {
+        viewModelScope.launch {
+            println("showConfirmDialog, dialogEvent = $dialogEvent")
+            _showConfirmDialogEvent.send(dialogEvent)
         }
     }
 }

@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">TrueRandom</string>
+    <string name="foreground_desc">TrueRandom is running.</string>
+
+    <string name="notification_prev">Prev</string>
+    <string name="notification_play">Play</string>
+    <string name="notification_pause">Pause</string>
+    <string name="notification_next">Next</string>
+
+    <string name="authenticate">Authenticate</string>
+
+    <string name="unknown">Unknown</string>
+    <string name="unknown_artist">Unknown Artist</string>
+    <string name="unknown_track">Untitled Track</string>
+
+    <string name="local">Local &#183;\u0020</string>
+
+    <string name="menu_logs">Logs</string>
+    <string name="menu_resync">Re-sync</string>
+</resources>

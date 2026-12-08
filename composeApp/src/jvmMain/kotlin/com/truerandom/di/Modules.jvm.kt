@@ -3,6 +3,7 @@ package com.truerandom.di
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import com.truerandom.data.createDataStore
+import com.truerandom.util.DesktopPlaybackWatcher
 import org.koin.dsl.module
 
 actual val platformModule = module {
@@ -13,4 +14,6 @@ actual val platformModule = module {
             "$dataDir/settings.preferences_pb"
         }
     }
+
+    single { DesktopPlaybackWatcher(get(), get()) }
 }
