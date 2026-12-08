@@ -13,6 +13,7 @@ import com.truerandom.db.repository.PlayCountDbRepository
 import com.truerandom.db.repository.SupabaseRepository
 import com.truerandom.db.repository.TrackDbRepository
 import com.truerandom.ui.main.MainViewModel
+import com.truerandom.util.EventsUtil
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
 import io.ktor.client.HttpClient
@@ -73,6 +74,15 @@ val appModule = module {
     single { TrackApiRepository(get()) }
     single { DatastoreRepository(get()) }
 
+    // Utils (non-objects)
+    single { EventsUtil() }
+
     // ViewModels
-    viewModel { MainViewModel(get(), get(), get(), get(), get(), get()) }
+    viewModel {
+        MainViewModel(
+            get(), get(), get(),
+            get(), get(), get(),
+            get()
+        )
+    }
 }

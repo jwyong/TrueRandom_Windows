@@ -2,8 +2,8 @@ import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import java.util.Properties
 
 val appPackageName = "com.truerandom"
-val appVersionName = "1.0.11"
-val appVersionCode = 11 // Android still requires a separate integer versionCode
+val appVersionName = "1.0.12"
+val appVersionCode = 12 // Android still requires a separate integer versionCode
 
 plugins {
     alias(libs.plugins.androidApplication)
@@ -172,7 +172,7 @@ android {
 
     defaultConfig {
         applicationId = "com.truerandom"
-        minSdk = 24
+        minSdk = 26
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
@@ -189,6 +189,24 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/INDEX.LIST",
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE",
+                "META-INF/LICENSE.txt",
+                "META-INF/license.txt",
+                "META-INF/NOTICE",
+                "META-INF/NOTICE.txt",
+                "META-INF/notice.txt",
+                "META-INF/ASL2.0",
+                "META-INF/*.kotlin_module",
+                "META-INF/io.netty.versions.properties"
+            )
+        }
     }
 }
 

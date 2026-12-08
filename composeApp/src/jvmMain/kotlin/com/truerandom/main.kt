@@ -14,6 +14,9 @@ import androidx.compose.ui.window.application
 import com.truerandom.di.appModule
 import com.truerandom.di.platformModule
 import com.truerandom.ui.main.MainViewModel
+import com.truerandom.util.DesktopPlaybackController
+import com.truerandom.util.DesktopPlaybackWatcher
+import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import org.koin.core.context.GlobalContext.startKoin
 import java.net.InetAddress
@@ -53,12 +56,29 @@ fun main() {
 
     application {
         val mainViewModel = koinInject<MainViewModel>()
+        val desktopPlaybackWatcher = koinInject<DesktopPlaybackWatcher>()
         var isVisible by remember { mutableStateOf(true) }
 
         // 4. Listen for the signal change to show the window
         LaunchedEffect(wakeUpSignal.value) {
             if (wakeUpSignal.value > 0) {
                 isVisible = true
+            }
+        }
+
+        // Observe UI state from common layer
+        LaunchedEffect(mainViewModel, desktopPlaybackWatcher) {
+            DesktopPlaybackController.watcher = desktopPlaybackWatcher
+
+            launch {
+                mainViewModel.currentTrackDetails.collect { details ->
+                    desktopPlaybackWatcher.updateCurrentTrackUri(details?.trackUri)
+                }
+            }
+            launch {
+                mainViewModel.isPlaying.collect { playing ->
+                    desktopPlaybackWatcher.updateIsPlaying(playing == true)
+                }
             }
         }
 

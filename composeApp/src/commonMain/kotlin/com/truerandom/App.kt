@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -42,6 +43,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -99,13 +101,17 @@ fun App(mainViewModel: MainViewModel, appVersionName: String, appVersionCode: St
                 PlayerBottomBar(mainViewModel, state, versionString)
             }
         ) { paddingValues ->
+
             // Liked tracks paged list
             LazyColumnScrollbar(
                 state = pagedListState,
-                settings = ScrollbarSettings.Default,
+                settings = ScrollbarSettings.Default.copy(
+                    thumbSelectedColor = MaterialTheme.colorScheme.primary,
+                    thumbUnselectedColor = MaterialTheme.colorScheme.primary.copy(0.7f),
+                ),
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(paddingValues),
+                    .padding(paddingValues)
             ) {
                 LazyColumn(
                     state = pagedListState,
@@ -159,6 +165,11 @@ fun TopBar(mainViewModel: MainViewModel, state: MainScreenState) {
                     style = MaterialTheme.typography.titleLarge
                 )
             },
+            modifier = Modifier.shadow(4.dp),
+            colors = TopAppBarDefaults.topAppBarColors(
+                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            ),
 
             // Dropdown actions (re-sync, logout, etc)
             actions = {
@@ -203,10 +214,6 @@ fun TopBar(mainViewModel: MainViewModel, state: MainScreenState) {
                     }
                 }
             },
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-                titleContentColor = MaterialTheme.colorScheme.onSurface
-            )
         )
 
         // Top progress bar (show if ANY state is loading)
@@ -231,8 +238,9 @@ fun TopBar(mainViewModel: MainViewModel, state: MainScreenState) {
 fun PlayerBottomBar(mainViewModel: MainViewModel, state: MainScreenState, versionString: String) {
     Surface(
         tonalElevation = 8.dp, // Separation from the list
-        shadowElevation = 4.dp,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding(),
     ) {
         Column(
             modifier = Modifier
